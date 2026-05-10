@@ -371,11 +371,18 @@ async fn main() -> anyhow::Result<()> {
     let bind = std::env::var("MCP_BIND").unwrap_or_else(|_| "0.0.0.0:8000".to_string());
     let cancel = CancellationToken::new();
 
+    // allowed_hosts: vec![] disables rmcp's DNS-rebinding host-header
+    // check (default rejects anything other than localhost/127.0.0.1/::1
+    // and would block requests arriving with a k8s service FQDN as Host).
+    // We're inside a private cluster behind NetworkPolicies — not
+    // browser-reachable — so DNS rebinding isn't a meaningful threat.
     let roots_clone = roots.clone();
     let service = StreamableHttpService::new(
         move || Ok(FsServer::new(roots_clone.clone())),
         LocalSessionManager::default().into(),
-        StreamableHttpServerConfig::default().with_cancellation_token(cancel.child_token()),
+        StreamableHttpServerConfig::default()
+            .with_cancellation_token(cancel.child_token())
+            .with_allowed_hosts(Vec::<String>::new()),
     );
 
     let app = axum::Router::new()

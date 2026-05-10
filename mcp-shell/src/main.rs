@@ -203,10 +203,17 @@ async fn main() -> anyhow::Result<()> {
     let bind = std::env::var("MCP_BIND").unwrap_or_else(|_| "0.0.0.0:8000".to_string());
     let cancel = CancellationToken::new();
 
+    // allowed_hosts: vec![] disables rmcp's DNS-rebinding host-header
+    // check. The default (localhost / 127.0.0.1 / ::1) rejects requests
+    // arriving with a Kubernetes service FQDN as Host. Inside a cluster
+    // behind NetworkPolicies + private ingress, DNS rebinding isn't a
+    // meaningful threat — we are not browser-reachable directly.
     let service = StreamableHttpService::new(
         || Ok(ShellServer::new()),
         LocalSessionManager::default().into(),
-        StreamableHttpServerConfig::default().with_cancellation_token(cancel.child_token()),
+        StreamableHttpServerConfig::default()
+            .with_cancellation_token(cancel.child_token())
+            .with_allowed_hosts(Vec::<String>::new()),
     );
 
     let app = axum::Router::new()
