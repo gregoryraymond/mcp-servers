@@ -320,6 +320,18 @@ impl FsServer {
     }
 }
 
+async fn rewrite_delete_202_to_200(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let is_delete = req.method() == axum::http::Method::DELETE;
+    let mut response = next.run(req).await;
+    if is_delete && response.status() == axum::http::StatusCode::ACCEPTED {
+        *response.status_mut() = axum::http::StatusCode::OK;
+    }
+    response
+}
+
 #[tool_handler]
 impl ServerHandler for FsServer {
     fn get_info(&self) -> ServerInfo {
@@ -385,9 +397,13 @@ async fn main() -> anyhow::Result<()> {
             .with_allowed_hosts(Vec::<String>::new()),
     );
 
+    // See mcp-shell for the rationale: rmcp returns 202 to DELETE /mcp,
+    // Python MCP client expects 200/204 and crashes its anyio runtime
+    // on anything else. Rewrite the DELETE response only.
     let app = axum::Router::new()
         .route("/healthz", axum::routing::get(|| async { "ok" }))
-        .nest_service("/mcp", service);
+        .nest_service("/mcp", service)
+        .layer(axum::middleware::from_fn(rewrite_delete_202_to_200));
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(%bind, "mcp-filesystem streamable HTTP listening on /mcp");

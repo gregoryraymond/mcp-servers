@@ -177,6 +177,18 @@ impl ShellServer {
     }
 }
 
+async fn rewrite_delete_202_to_200(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let is_delete = req.method() == axum::http::Method::DELETE;
+    let mut response = next.run(req).await;
+    if is_delete && response.status() == axum::http::StatusCode::ACCEPTED {
+        *response.status_mut() = axum::http::StatusCode::OK;
+    }
+    response
+}
+
 #[tool_handler]
 impl ServerHandler for ShellServer {
     fn get_info(&self) -> ServerInfo {
@@ -216,9 +228,17 @@ async fn main() -> anyhow::Result<()> {
             .with_allowed_hosts(Vec::<String>::new()),
     );
 
+    // The Python MCP client (used by Open WebUI 0.8.x) treats any DELETE
+    // response other than 200/204 as a session-termination failure and
+    // raises a BaseExceptionGroup that crosses the anyio task boundary,
+    // poisoning the client's runtime so subsequent MCP connections fail.
+    // rmcp's StreamableHttpService returns 202 Accepted for that DELETE.
+    // Rewrite 202 → 200 just on the DELETE path so the client cleanup is
+    // happy. No-op on success codes; doesn't touch other methods.
     let app = axum::Router::new()
         .route("/healthz", axum::routing::get(|| async { "ok" }))
-        .nest_service("/mcp", service);
+        .nest_service("/mcp", service)
+        .layer(axum::middleware::from_fn(rewrite_delete_202_to_200));
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(%bind, "mcp-shell streamable HTTP listening on /mcp");
