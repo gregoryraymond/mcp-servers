@@ -40,6 +40,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 # `apt-get install <missing-package>` from inside the running pod.
 # Pair with allowPrivilegeEscalation=true and readOnlyRootFilesystem
 # =false in the Deployment for sudo to actually work — see manifest.
+#
+# Apt sources stay on HTTP at build time (image build host has
+# unrestricted egress; HTTPS would require ca-certificates already
+# installed, which is what this RUN is installing). We flip to HTTPS
+# at the end so runtime apt-get from inside the pod works against
+# the mcp namespace's port-443-only NetworkPolicy.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash git curl wget jq ca-certificates procps less \
         build-essential nodejs npm \
@@ -48,7 +54,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         file binutils \
         ripgrep fd-find tree \
         sudo \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* \
+    && if [ -f /etc/apt/sources.list ]; then \
+           sed -i 's|http://deb.debian.org|https://deb.debian.org|g; s|http://security.debian.org|https://security.debian.org|g' /etc/apt/sources.list; \
+       fi \
+    && if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+           sed -i 's|http://deb.debian.org|https://deb.debian.org|g; s|http://security.debian.org|https://security.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
+       fi
 
 RUN useradd -m -u 1000 -s /bin/bash agent \
     && mkdir -p /workspace \
