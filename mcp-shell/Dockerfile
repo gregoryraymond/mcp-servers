@@ -32,14 +32,29 @@ FROM debian:bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Common toolkit baked in so the agent doesn't have to install
+# anything for the typical case: scripting (python+pip, node,
+# build-essential), archive extraction (unzip / 7z / zstd / xz),
+# binary inspection (file, binutils=strings/objdump/nm), fast fs
+# traversal (ripgrep, fd-find, tree), and sudo for the occasional
+# `apt-get install <missing-package>` from inside the running pod.
+# Pair with allowPrivilegeEscalation=true and readOnlyRootFilesystem
+# =false in the Deployment for sudo to actually work — see manifest.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash git curl wget jq ca-certificates procps less \
         build-essential nodejs npm \
+        python3 python3-pip python3-venv \
+        unzip p7zip-full zstd xz-utils \
+        file binutils \
+        ripgrep fd-find tree \
+        sudo \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 RUN useradd -m -u 1000 -s /bin/bash agent \
     && mkdir -p /workspace \
-    && chown agent:agent /workspace
+    && chown agent:agent /workspace \
+    && echo "agent ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/90-agent-nopasswd \
+    && chmod 0440 /etc/sudoers.d/90-agent-nopasswd
 
 COPY --from=builder /src/target/release/mcp-shell /usr/local/bin/mcp-shell
 
