@@ -60,7 +60,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
        fi \
     && if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
            sed -i 's|http://deb.debian.org|https://deb.debian.org|g; s|http://security.debian.org|https://security.debian.org|g' /etc/apt/sources.list.d/debian.sources; \
-       fi
+       fi \
+    # Disable apt's internal `_apt` user sandbox. It needs CAP_CHOWN to
+    # chown download dirs to _apt:root, and we deliberately don't grant
+    # that capability. The container is already sandboxed; an in-apt
+    # user-separation step doesn't add meaningful isolation beyond what
+    # the pod's securityContext + NetworkPolicy already give us.
+    && echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/no-sandbox
 
 RUN useradd -m -u 1000 -s /bin/bash agent \
     && mkdir -p /workspace \
@@ -69,6 +75,16 @@ RUN useradd -m -u 1000 -s /bin/bash agent \
     && chmod 0440 /etc/sudoers.d/90-agent-nopasswd
 
 COPY --from=builder /src/target/release/mcp-shell /usr/local/bin/mcp-shell
+
+# PEP 668 (Debian) marks the system Python as externally-managed so
+# `pip install` refuses to write to /usr/lib/python3.*/dist-packages.
+# This container is single-purpose and the agent will likely just want
+# `pip install foo` to work. The flag tells pip to ignore the marker;
+# `pip install --user foo` lands in $HOME/.local (ephemeral, ok), and
+# bare `pip install foo` lands in /usr (writable now, persists for the
+# pod lifetime). For persistent installs the agent should use a venv
+# under /workspace.
+ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
 USER agent
 WORKDIR /workspace
